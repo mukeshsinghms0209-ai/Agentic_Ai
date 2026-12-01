@@ -18,6 +18,7 @@ export function AppProvider({ children }) {
       const data = await deadlinePilotApi.health();
       if (data && typeof data === "object" && "status" in data) {
         setHealth(data);
+        return data;
       } else {
         setHealth({
           status: "offline",
@@ -25,6 +26,7 @@ export function AppProvider({ children }) {
           gemini_model: "unknown",
           error: "Invalid health payload received from backend.",
         });
+        return null;
       }
     } catch (err) {
       setHealth({
@@ -33,6 +35,7 @@ export function AppProvider({ children }) {
         gemini_model: "unknown",
         error: extractErrorMessage(err),
       });
+      return null;
     }
   }, []);
 

@@ -1,7 +1,37 @@
 import axios from "axios";
 import { supabase } from "./supabase";
 
-const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+export function normalizeApiBaseUrl(url) {
+  let cleaned = String(url || "").trim().replace(/\/+$/, "");
+  if (cleaned && !/^https?:\/\//i.test(cleaned)) {
+    cleaned = `https://${cleaned}`;
+  }
+  return cleaned;
+}
+
+export function getActiveApiBaseUrl() {
+  const envUrl = normalizeApiBaseUrl(import.meta.env.VITE_API_BASE_URL || "");
+  if (envUrl) return envUrl;
+  if (typeof window !== "undefined") {
+    return normalizeApiBaseUrl(window.localStorage.getItem("dp_api_base_url") || "");
+  }
+  return "";
+}
+
+export function setRuntimeApiBaseUrl(url) {
+  const normalized = normalizeApiBaseUrl(url);
+  if (typeof window !== "undefined") {
+    if (normalized) {
+      window.localStorage.setItem("dp_api_base_url", normalized);
+    } else {
+      window.localStorage.removeItem("dp_api_base_url");
+    }
+  }
+  api.defaults.baseURL = normalized;
+  return normalized;
+}
+
+const rawBaseUrl = getActiveApiBaseUrl();
 
 export const hasExplicitApiBase = Boolean(rawBaseUrl);
 
