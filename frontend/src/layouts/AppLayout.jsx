@@ -13,8 +13,10 @@ import {
   Sparkles,
   Terminal,
   AlertTriangle,
+  LogOut,
 } from "lucide-react";
 import { useApp } from "../context/AppContext";
+import { useAuth } from "../context/AuthContext";
 
 const NAV_ITEMS = [
   { to: "/dashboard", label: "Dashboard", icon: LayoutDashboard },
@@ -29,6 +31,7 @@ const NAV_ITEMS = [
 
 export default function AppLayout() {
   const { health, goals, activeGoalId, selectGoal } = useApp();
+  const { user, signOut } = useAuth();
 
   return (
     <div className="min-h-screen flex bg-[#050814] text-slate-100">
@@ -150,6 +153,13 @@ export default function AppLayout() {
                 </select>
               </div>
             )}
+            <div className="hidden sm:block text-right leading-tight">
+              <div className="text-xs text-slate-200 max-w-[180px] truncate">{user?.user_metadata?.full_name || user?.email?.split("@")[0] || "Student"}</div>
+              <div className="text-[11px] text-slate-500 max-w-[180px] truncate">{user?.email}</div>
+            </div>
+            <button onClick={signOut} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-700 px-2.5 py-1.5 text-xs text-slate-300 hover:bg-rose-500/10 hover:text-rose-200 hover:border-rose-500/40" title="Sign out">
+              <LogOut className="w-3.5 h-3.5" /> Logout
+            </button>
           </div>
         </header>
 

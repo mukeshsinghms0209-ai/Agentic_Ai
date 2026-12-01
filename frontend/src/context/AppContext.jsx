@@ -1,12 +1,15 @@
 import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
 import { deadlinePilotApi } from "../services/api";
+import { useAuth } from "./AuthContext";
 
 const AppContext = createContext(null);
 
 export function AppProvider({ children }) {
-  const [health, setHealth] = useState({ status: "loading", gemini_configured: false, gemini_model: "gemini-3.8-flash" });
+  const { user } = useAuth();
+  const [health, setHealth] = useState({ status: "loading", gemini_configured: false, gemini_model: "gemini-3.5-flash-lite" });
   const [goals, setGoals] = useState([]);
-  const [activeGoalId, setActiveGoalId] = useState(() => localStorage.getItem("dp_active_goal_id") || "");
+  const goalStorageKey = user ? `dp_active_goal_id:${user.id}` : "dp_active_goal_id";
+  const [activeGoalId, setActiveGoalId] = useState(() => localStorage.getItem(goalStorageKey) || "");
 
   const refreshHealth = useCallback(async () => {
     try {
@@ -25,33 +28,33 @@ export function AppProvider({ children }) {
       const targetId = preferredGoalId || activeGoalId;
       if (targetId && list.some((g) => g.id === targetId)) {
         setActiveGoalId(targetId);
-        localStorage.setItem("dp_active_goal_id", targetId);
+        localStorage.setItem(goalStorageKey, targetId);
       } else if (list.length > 0) {
         setActiveGoalId(list[0].id);
-        localStorage.setItem("dp_active_goal_id", list[0].id);
+        localStorage.setItem(goalStorageKey, list[0].id);
       } else {
         setActiveGoalId("");
-        localStorage.removeItem("dp_active_goal_id");
+        localStorage.removeItem(goalStorageKey);
       }
       return list;
     } catch {
       return [];
     }
-  }, [activeGoalId]);
+  }, [activeGoalId, goalStorageKey]);
 
   const selectGoal = useCallback((goalId) => {
     setActiveGoalId(goalId);
     if (goalId) {
-      localStorage.setItem("dp_active_goal_id", goalId);
+      localStorage.setItem(goalStorageKey, goalId);
     } else {
-      localStorage.removeItem("dp_active_goal_id");
+      localStorage.removeItem(goalStorageKey);
     }
-  }, []);
+  }, [goalStorageKey]);
 
   useEffect(() => {
     refreshHealth();
     refreshGoals();
-  }, [refreshHealth, refreshGoals]);
+  }, [refreshHealth, refreshGoals, user]);
 
   const activeGoal = goals.find((g) => g.id === activeGoalId) || null;
 

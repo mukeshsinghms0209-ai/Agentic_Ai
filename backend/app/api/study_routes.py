@@ -3,10 +3,11 @@ from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from app.database import get_db
-from app.models import QuizResult, StudyMaterial
+from app.models import Goal, QuizResult, StudyMaterial, User
+from app.auth import get_current_user, get_owned_goal
 from app.schemas import StudyEvaluateRequest, StudyNotesRequest, StudyQuizRequest
 from app.services.gemini_client import GeminiClientService
-from app.tools.context import ToolContext, ensure_default_user
+from app.tools.context import ToolContext
 from app.tools.registry import tool_registry
 from app.utils.serializers import safe_json_loads
 
@@ -18,8 +19,10 @@ router = APIRouter(prefix="/api/study", tags=["Study Assistant"])
 def create_study_notes(
     payload: StudyNotesRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    user = ensure_default_user(db)
+    if payload.goal_id:
+        get_owned_goal(db, user, payload.goal_id)
     gemini = GeminiClientService()
     ctx = ToolContext(
         db=db,
@@ -54,8 +57,10 @@ def create_study_notes(
 def create_study_quiz(
     payload: StudyQuizRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    user = ensure_default_user(db)
+    if payload.goal_id:
+        get_owned_goal(db, user, payload.goal_id)
     gemini = GeminiClientService()
     ctx = ToolContext(
         db=db,
@@ -85,8 +90,8 @@ def create_study_quiz(
 def evaluate_study_quiz(
     payload: StudyEvaluateRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    user = ensure_default_user(db)
     gemini = GeminiClientService()
     ctx = ToolContext(db=db, gemini=gemini, user_id=user.id)
     res = tool_registry.execute_tool(
@@ -107,8 +112,9 @@ def evaluate_study_quiz(
 def list_study_materials(
     goal_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    q = db.query(StudyMaterial)
+    q = db.query(StudyMaterial).join(Goal, StudyMaterial.goal_id == Goal.id).filter(Goal.user_id == user.id)
     if goal_id:
         q = q.filter(StudyMaterial.goal_id == goal_id)
     items = q.order_by(StudyMaterial.created_at.desc()).limit(30).all()
@@ -132,8 +138,9 @@ def list_study_materials(
 def list_quizzes(
     goal_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    q = db.query(QuizResult)
+    q = db.query(QuizResult).join(Goal, QuizResult.goal_id == Goal.id).filter(Goal.user_id == user.id)
     if goal_id:
         q = q.filter(QuizResult.goal_id == goal_id)
     items = q.order_by(QuizResult.created_at.desc()).limit(20).all()

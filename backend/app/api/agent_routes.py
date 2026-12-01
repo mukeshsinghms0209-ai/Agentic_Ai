@@ -4,7 +4,8 @@ from sqlalchemy.orm import Session
 
 from app.agents.orchestrator import orchestrator
 from app.database import get_db
-from app.models import AgentActivity, AgentRun, ToolExecution
+from app.models import AgentActivity, AgentRun, Goal, ToolExecution, User
+from app.auth import get_current_user, get_owned_goal
 from app.schemas import (
     AgentApproveRequest,
     AgentChatRequest,
@@ -30,10 +31,14 @@ def agent_chat(
     payload: AgentChatRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
+    if payload.goal_id:
+        get_owned_goal(db, user, payload.goal_id)
     return orchestrator.chat(
         db,
         gemini,
+        user=user,
         message=payload.message,
         goal_id=payload.goal_id,
         conversation_history=payload.conversation_history,
@@ -45,10 +50,12 @@ def agent_plan(
     payload: AgentPlanRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
     return orchestrator.plan_goal(
         db,
         gemini,
+        user=user,
         instruction=payload.instruction,
         available_hours_per_day=payload.available_hours_per_day,
         deadline_days=payload.deadline_days,
@@ -60,7 +67,9 @@ def agent_approve(
     payload: AgentApproveRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
+    get_owned_goal(db, user, payload.goal_id)
     edited = [t.model_dump() for t in payload.tasks] if payload.tasks is not None else None
     result = orchestrator.approve_plan(
         db,
@@ -79,7 +88,9 @@ def agent_execute(
     payload: AgentExecuteRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
+    get_owned_goal(db, user, payload.goal_id)
     result = orchestrator.execute(
         db,
         gemini,
@@ -97,7 +108,9 @@ def agent_pause(
     payload: AgentControlRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
+    get_owned_goal(db, user, payload.goal_id)
     result = orchestrator.control_execution(
         db, gemini, goal_id=payload.goal_id, action="PAUSE", run_id=payload.run_id
     )
@@ -111,7 +124,9 @@ def agent_resume(
     payload: AgentControlRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
+    get_owned_goal(db, user, payload.goal_id)
     result = orchestrator.control_execution(
         db, gemini, goal_id=payload.goal_id, action="RESUME", run_id=payload.run_id
     )
@@ -125,7 +140,9 @@ def agent_stop(
     payload: AgentControlRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
+    get_owned_goal(db, user, payload.goal_id)
     result = orchestrator.control_execution(
         db, gemini, goal_id=payload.goal_id, action="STOP", run_id=payload.run_id
     )
@@ -139,7 +156,9 @@ def agent_replan(
     payload: AgentReplanRequest,
     db: Session = Depends(get_db),
     gemini: GeminiClientService = Depends(get_gemini_service),
+    user: User = Depends(get_current_user),
 ):
+    get_owned_goal(db, user, payload.goal_id)
     result = orchestrator.replan(
         db,
         gemini,
@@ -159,10 +178,13 @@ def get_agent_activity(
     goal_id: Optional[str] = Query(default=None),
     limit: int = Query(default=60, ge=1, le=200),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    act_q = db.query(AgentActivity)
-    tex_q = db.query(ToolExecution)
-    run_q = db.query(AgentRun)
+    if goal_id:
+        get_owned_goal(db, user, goal_id)
+    act_q = db.query(AgentActivity).join(Goal, AgentActivity.goal_id == Goal.id).filter(Goal.user_id == user.id)
+    tex_q = db.query(ToolExecution).join(Goal, ToolExecution.goal_id == Goal.id).filter(Goal.user_id == user.id)
+    run_q = db.query(AgentRun).join(Goal, AgentRun.goal_id == Goal.id).filter(Goal.user_id == user.id)
     if goal_id:
         act_q = act_q.filter(AgentActivity.goal_id == goal_id)
         tex_q = tex_q.filter(ToolExecution.goal_id == goal_id)

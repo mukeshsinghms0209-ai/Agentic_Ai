@@ -17,7 +17,7 @@ class Settings(BaseSettings):
     app_name: str = "DeadlinePilot AI"
     app_env: str = "development"
     gemini_api_key: str = ""
-    gemini_model: str = "gemini-3.8-flash"
+    gemini_model: str = "gemini-3.5-flash-lite"
     database_url: str = f"sqlite:///{(BASE_DIR / 'deadlinepilot.db').as_posix()}"
     cors_origins: str = "http://localhost:5173,http://127.0.0.1:5173"
 

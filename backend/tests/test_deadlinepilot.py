@@ -5,7 +5,9 @@ from sqlalchemy import create_engine
 from sqlalchemy.orm import sessionmaker
 
 from app.api.agent_routes import get_gemini_service
+from app.auth import AuthenticatedUser, get_current_user
 from app.database import Base, get_db
+from app.models import User
 from app.main import create_app
 from app.services.gemini_client import GeminiAPIError, GeminiClientService
 
@@ -158,13 +160,27 @@ def _make_test_env(tmp_path, fail_mode: bool = False):
     app.dependency_overrides[get_db] = override_get_db
     app.dependency_overrides[get_gemini_service] = lambda: fake_gemini
 
-    # Ensure default user exists in test DB
-    from app.tools.context import ensure_default_user
     db = TestingSessionLocal()
-    ensure_default_user(db)
+    test_user = User(id="00000000-0000-4000-8000-000000000001", name="Test Student", email="test@example.com")
+    db.add(test_user)
+    db.commit()
     db.close()
+    app.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        id="00000000-0000-4000-8000-000000000001", name="Test Student", email="test@example.com"
+    )
 
     return app, engine, TestingSessionLocal, db_url
+
+
+def test_protected_api_rejects_missing_bearer_token(tmp_path):
+    app, engine, _, _ = _make_test_env(tmp_path)
+    del app.dependency_overrides[get_current_user]
+    try:
+        response = TestClient(app).get("/api/goals")
+        assert response.status_code == 401
+        assert "Sign in" in response.json()["detail"]
+    finally:
+        engine.dispose()
 
 
 def test_full_agentic_workflow_and_persistence(tmp_path):
@@ -258,6 +274,9 @@ def test_full_agentic_workflow_and_persistence(tmp_path):
     Session2 = sessionmaker(autocommit=False, autoflush=False, bind=engine2, future=True)
     app2 = create_app()
     app2.dependency_overrides[get_db] = lambda: (yield from _yield_session(Session2))
+    app2.dependency_overrides[get_current_user] = lambda: AuthenticatedUser(
+        id="00000000-0000-4000-8000-000000000001", name="Test Student", email="test@example.com"
+    )
     client2 = TestClient(app2)
 
     persisted_goals = client2.get("/api/goals").json()["goals"]

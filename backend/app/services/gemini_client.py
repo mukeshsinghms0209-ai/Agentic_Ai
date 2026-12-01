@@ -1,7 +1,9 @@
 import json
 import os
+import ssl
 from typing import Any, Dict, List, Optional
 
+import httpx
 from google import genai
 from google.genai import types
 
@@ -23,30 +25,73 @@ class GeminiClientService:
     def __init__(self, api_key: Optional[str] = None, model: Optional[str] = None):
         settings = get_settings()
         self.api_key = (api_key if api_key is not None else settings.gemini_api_key or os.getenv("GEMINI_API_KEY", "")).strip()
-        self.model = (model if model is not None else settings.gemini_model or os.getenv("GEMINI_MODEL", "gemini-3.8-flash")).strip()
+        self.model = (model if model is not None else settings.gemini_model or os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")).strip()
 
     def is_configured(self) -> bool:
         return bool(self.api_key and self.api_key != "your_gemini_api_key_here")
 
-    def _get_client(self) -> genai.Client:
+    def _build_http_client(self) -> httpx.Client:
+        ssl_ctx = ssl.create_default_context()
+        # Python 3.13 / OpenSSL 3 raises SSLEOFError when upstream proxies close TLS without close_notify
+        ssl_ctx.options |= getattr(ssl, "OP_IGNORE_UNEXPECTED_EOF", 0)
+        return httpx.Client(
+            verify=ssl_ctx,
+            timeout=25.0,
+            limits=httpx.Limits(max_keepalive_connections=0),
+        )
+
+    def _get_client(self, http_client: httpx.Client) -> genai.Client:
         if not self.is_configured():
             raise GeminiAPIError(
                 "GEMINI_API_KEY is not configured. Set a valid Gemini API key in backend/.env to run AI reasoning and tool selection.",
                 status_code=503,
             )
-        return genai.Client(api_key=self.api_key)
+        return genai.Client(
+            api_key=self.api_key,
+            http_options=types.HttpOptions(
+                timeout=25000,
+                retry_options=types.HttpRetryOptions(attempts=2),
+                httpx_client=http_client,
+            ),
+        )
 
     def _candidate_models(self) -> List[str]:
         candidates = [self.model]
-        for fallback in ("gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash"):
+        for fallback in ("gemini-3.5-flash-lite", "gemini-3.8-flash", "gemini-3.7-flash", "gemini-3.5-flash"):
             if fallback not in candidates:
                 candidates.append(fallback)
         return candidates
 
-    def _call_with_fallback(self, client: genai.Client, contents: str, config: types.GenerateContentConfig):
+    def _call_with_fallback(self, contents: str, config: types.GenerateContentConfig):
+        if not self.is_configured():
+            raise GeminiAPIError(
+                "GEMINI_API_KEY is not configured. Set a valid Gemini API key in backend/.env to run AI reasoning and tool selection.",
+                status_code=503,
+            )
         last_exc: Optional[Exception] = None
-        for idx, model_name in enumerate(self._candidate_models()):
+        candidates = self._candidate_models()
+        transient_tokens = (
+            "503",
+            "504",
+            "429",
+            "UNAVAILABLE",
+            "DEADLINE_EXCEEDED",
+            "RESOURCE_EXHAUSTED",
+            "timed out",
+            "UNEXPECTED_EOF_WHILE_READING",
+            "EOF occurred in violation of protocol",
+            "SSLError",
+            "ReadError",
+            "ConnectError",
+            "RemoteProtocolError",
+            "ConnectionResetError",
+        )
+        # Try primary model twice (to survive isolated TLS drops), then fall back across remaining models
+        attempt_plan = [candidates[0]] + candidates
+        for idx, model_name in enumerate(attempt_plan):
+            http_client = self._build_http_client()
             try:
+                client = self._get_client(http_client)
                 return client.models.generate_content(
                     model=model_name,
                     contents=contents,
@@ -55,10 +100,11 @@ class GeminiClientService:
             except Exception as exc:
                 last_exc = exc
                 msg = str(exc)
-                # Only fall back on transient 503 high-demand or unavailable model responses
-                if idx < len(self._candidate_models()) - 1 and ("503" in msg or "UNAVAILABLE" in msg):
+                if idx < len(attempt_plan) - 1 and any(tok in msg for tok in transient_tokens):
                     continue
                 raise
+            finally:
+                http_client.close()
         raise last_exc  # pragma: no cover
 
     def generate_json(
@@ -67,10 +113,8 @@ class GeminiClientService:
         prompt: str,
         temperature: float = 0.2,
     ) -> Dict[str, Any]:
-        client = self._get_client()
         try:
             response = self._call_with_fallback(
-                client,
                 prompt,
                 types.GenerateContentConfig(
                     system_instruction=system_instruction,
@@ -95,10 +139,8 @@ class GeminiClientService:
         prompt: str,
         temperature: float = 0.4,
     ) -> str:
-        client = self._get_client()
         try:
             response = self._call_with_fallback(
-                client,
                 prompt,
                 types.GenerateContentConfig(
                     system_instruction=system_instruction,
@@ -122,7 +164,6 @@ class GeminiClientService:
         temperature: float = 0.1,
     ) -> Dict[str, Any]:
         """Ask Gemini to choose a tool via native Gemini Function Calling."""
-        client = self._get_client()
         try:
             declarations = [
                 types.FunctionDeclaration(
@@ -134,7 +175,6 @@ class GeminiClientService:
             ]
             tool = types.Tool(function_declarations=declarations)
             response = self._call_with_fallback(
-                client,
                 prompt,
                 types.GenerateContentConfig(
                     system_instruction=system_instruction,

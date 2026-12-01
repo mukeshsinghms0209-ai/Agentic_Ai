@@ -1,8 +1,17 @@
 import axios from "axios";
+import { supabase } from "./supabase";
 
 const api = axios.create({
   baseURL: import.meta.env.VITE_API_BASE_URL || "",
-  timeout: 60000,
+  timeout: 120000,
+});
+
+api.interceptors.request.use(async (config) => {
+  if (supabase) {
+    const { data } = await supabase.auth.getSession();
+    if (data.session?.access_token) config.headers.Authorization = `Bearer ${data.session.access_token}`;
+  }
+  return config;
 });
 
 export function extractErrorMessage(err) {

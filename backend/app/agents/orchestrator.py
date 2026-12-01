@@ -2,10 +2,10 @@ from datetime import date
 from typing import Any, Dict, List, Optional
 from sqlalchemy.orm import Session
 
-from app.models import AgentRun, Goal, Task, TaskDependency
+from app.models import AgentRun, Goal, Task, TaskDependency, User
 from app.services.activity_logger import log_activity
 from app.services.gemini_client import GeminiClientService
-from app.tools.context import ToolContext, ensure_default_user
+from app.tools.context import ToolContext
 from app.tools.registry import tool_registry
 from app.utils.serializers import PRIORITY_SCORE_MAP, safe_json_loads, serialize_goal, serialize_task
 from app.agents.goal_agent import GoalUnderstandingAgent
@@ -32,11 +32,11 @@ class AgentOrchestrator:
         db: Session,
         gemini: GeminiClientService,
         *,
+        user: User,
         message: str,
         goal_id: Optional[str] = None,
         conversation_history: Optional[List[Dict[str, str]]] = None,
     ) -> Dict[str, Any]:
-        user = ensure_default_user(db)
         memories = self.memory.recall_memories(db, user.id)
         lower_msg = message.lower()
 
@@ -91,7 +91,7 @@ class AgentOrchestrator:
         should_plan = bool(decision.get("should_generate_plan", False)) or intent == "PLAN_GOAL"
 
         if should_plan:
-            plan_result = self.plan_goal(db, gemini, instruction=message)
+            plan_result = self.plan_goal(db, gemini, user=user, instruction=message)
             return {
                 "intent": "PLAN_GOAL",
                 "reply": decision.get("reply") or f"I analyzed your goal and prepared a {len(plan_result['tasks'])}-task study plan awaiting your approval.",
@@ -125,11 +125,11 @@ class AgentOrchestrator:
         db: Session,
         gemini: GeminiClientService,
         *,
+        user: User,
         instruction: str,
         available_hours_per_day: Optional[float] = None,
         deadline_days: Optional[int] = None,
     ) -> Dict[str, Any]:
-        user = ensure_default_user(db)
         memories = self.memory.recall_memories(db, user.id)
 
         run = AgentRun(

@@ -5,10 +5,11 @@ from sqlalchemy.orm import Session
 
 from app.agents.orchestrator import orchestrator
 from app.database import get_db
-from app.models import AgentActivity, Goal, ReplanningHistory, Schedule, Task, TaskDependency, UserMemory
+from app.models import AgentActivity, Goal, ReplanningHistory, Schedule, Task, TaskDependency, User, UserMemory
+from app.auth import get_current_user, get_owned_goal
 from app.schemas import GoalCreateRequest, TaskCreateRequest, TaskUpdateRequest
 from app.services.gemini_client import GeminiClientService
-from app.tools.context import ToolContext, ensure_default_user
+from app.tools.context import ToolContext
 from app.tools.registry import tool_registry
 from app.utils.serializers import (
     PRIORITY_SCORE_MAP,
@@ -27,8 +28,9 @@ router = APIRouter(prefix="/api", tags=["Workspace"])
 def list_goals(
     status: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    query = db.query(Goal)
+    query = db.query(Goal).filter(Goal.user_id == user.id)
     if status:
         query = query.filter(Goal.status == status)
     goals = query.order_by(Goal.created_at.desc()).all()
@@ -39,8 +41,8 @@ def list_goals(
 def create_goal(
     payload: GoalCreateRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    user = ensure_default_user(db)
     goal = Goal(
         user_id=user.id,
         title=payload.title,
@@ -64,8 +66,9 @@ def list_tasks(
     goal_id: Optional[str] = Query(default=None),
     status: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    query = db.query(Task)
+    query = db.query(Task).join(Goal).filter(Goal.user_id == user.id)
     if goal_id:
         query = query.filter(Task.goal_id == goal_id)
     if status:
@@ -78,10 +81,9 @@ def list_tasks(
 def create_task(
     payload: TaskCreateRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    goal = db.query(Goal).filter(Goal.id == payload.goal_id).first()
-    if not goal:
-        raise HTTPException(status_code=404, detail=f"Goal '{payload.goal_id}' not found.")
+    goal = get_owned_goal(db, user, payload.goal_id)
 
     task = Task(
         goal_id=goal.id,
@@ -116,8 +118,9 @@ def update_task(
     task_id: str,
     payload: TaskUpdateRequest,
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    task = db.query(Task).filter(Task.id == task_id).first()
+    task = db.query(Task).join(Goal).filter(Task.id == task_id, Goal.user_id == user.id).first()
     if not task:
         raise HTTPException(status_code=404, detail=f"Task '{task_id}' not found.")
 
@@ -163,8 +166,9 @@ def get_schedule(
     goal_id: Optional[str] = Query(default=None),
     include_inactive: bool = Query(default=False),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    query = db.query(Schedule)
+    query = db.query(Schedule).join(Goal).filter(Goal.user_id == user.id)
     if goal_id:
         query = query.filter(Schedule.goal_id == goal_id)
     if not include_inactive:
@@ -177,19 +181,19 @@ def get_schedule(
 def get_history(
     goal_id: Optional[str] = Query(default=None),
     db: Session = Depends(get_db),
+    user: User = Depends(get_current_user),
 ):
-    user = ensure_default_user(db)
-    goals = db.query(Goal).order_by(Goal.created_at.desc()).all()
-    completed_tasks = db.query(Task).filter(
+    goals = db.query(Goal).filter(Goal.user_id == user.id).order_by(Goal.created_at.desc()).all()
+    completed_tasks = db.query(Task).join(Goal).filter(Goal.user_id == user.id).filter(
         (Task.status == "DONE") | (Task.student_completed == True)  # noqa: E712
     ).order_by(Task.updated_at.desc()).all()
 
-    replan_q = db.query(ReplanningHistory)
+    replan_q = db.query(ReplanningHistory).join(Goal).filter(Goal.user_id == user.id)
     if goal_id:
         replan_q = replan_q.filter(ReplanningHistory.goal_id == goal_id)
     replans = replan_q.order_by(ReplanningHistory.created_at.desc()).all()
 
-    act_q = db.query(AgentActivity)
+    act_q = db.query(AgentActivity).join(Goal).filter(Goal.user_id == user.id)
     if goal_id:
         act_q = act_q.filter(AgentActivity.goal_id == goal_id)
     activities = act_q.order_by(AgentActivity.created_at.desc()).limit(50).all()
@@ -252,7 +256,6 @@ def get_history(
 
 
 @router.get("/dashboard/metrics")
-def get_dashboard_metrics(db: Session = Depends(get_db)):
-    user = ensure_default_user(db)
+def get_dashboard_metrics(db: Session = Depends(get_db), user: User = Depends(get_current_user)):
     gemini = GeminiClientService()
     return orchestrator.monitoring_agent.get_dashboard_metrics(db, gemini, user.id)
