@@ -30,7 +30,7 @@ const NAV_ITEMS = [
 ];
 
 export default function AppLayout() {
-  const { health, goals, activeGoalId, selectGoal } = useApp();
+  const { health, goals, activeGoalId, selectGoal, refreshHealth } = useApp();
   const { user, signOut } = useAuth();
 
   return (
@@ -162,6 +162,24 @@ export default function AppLayout() {
             </button>
           </div>
         </header>
+
+        {health.status === "offline" && (
+          <div className="bg-rose-500/10 border-b border-rose-500/30 px-6 py-2.5 flex flex-wrap items-center justify-between gap-3 text-xs text-rose-200">
+            <div className="flex items-center gap-2.5">
+              <AlertTriangle className="w-4 h-4 text-rose-400 shrink-0" />
+              <span>
+                <strong>Backend unreachable:</strong>{" "}
+                {health.error || "Check that the FastAPI server is running or VITE_API_BASE_URL is configured on Vercel."}
+              </span>
+            </div>
+            <button
+              onClick={refreshHealth}
+              className="px-2.5 py-1 rounded-lg bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-rose-100 font-medium"
+            >
+              Retry Connection
+            </button>
+          </div>
+        )}
 
         {!health.gemini_configured && health.status === "ok" && (
           <div className="bg-amber-500/10 border-b border-amber-500/30 px-6 py-2.5 flex items-center gap-3 text-xs text-amber-200">

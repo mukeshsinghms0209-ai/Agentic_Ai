@@ -6,6 +6,7 @@ import AppLayout from "./layouts/AppLayout";
 import ProtectedRoute from "./components/ProtectedRoute";
 import AuthPage from "./pages/AuthPage";
 import PasswordResetPage from "./pages/PasswordResetPage";
+import LandingPage from "./pages/LandingPage";
 import DashboardPage from "./pages/DashboardPage";
 import CommandCenterPage from "./pages/CommandCenterPage";
 import SmartPlannerPage from "./pages/SmartPlannerPage";
@@ -25,7 +26,7 @@ export default function App() {
           <Route path="/forgot-password" element={<PasswordResetPage mode="forgot" />} />
           <Route path="/reset-password" element={<PasswordResetPage mode="reset" />} />
           <Route element={<ProtectedRoute><AppProvider><AppLayout /></AppProvider></ProtectedRoute>}>
-            <Route path="/" element={<Navigate to="/dashboard" replace />} />
+            <Route path="/" element={<LandingPage />} />
             <Route path="/dashboard" element={<DashboardPage />} />
             <Route path="/command-center" element={<CommandCenterPage />} />
             <Route path="/planner" element={<SmartPlannerPage />} />

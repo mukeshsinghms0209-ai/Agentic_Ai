@@ -3,6 +3,8 @@ import { supabase } from "./supabase";
 
 const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
 
+export const hasExplicitApiBase = Boolean(rawBaseUrl);
+
 const api = axios.create({
   baseURL: rawBaseUrl,
   timeout: 120000,
@@ -15,6 +17,24 @@ api.interceptors.request.use(async (config) => {
   }
   return config;
 });
+
+api.interceptors.response.use(
+  (response) => {
+    const contentType = String(response.headers?.["content-type"] || "").toLowerCase();
+    if (
+      typeof response.data === "string" &&
+      (contentType.includes("text/html") || response.data.trimStart().startsWith("<"))
+    ) {
+      return Promise.reject(
+        new Error(
+          "Backend API returned HTML instead of JSON. On Vercel, set VITE_API_BASE_URL to your live Render backend URL (e.g. https://your-service.onrender.com) and redeploy."
+        )
+      );
+    }
+    return response;
+  },
+  (error) => Promise.reject(error)
+);
 
 export function extractErrorMessage(err) {
   if (err?.response?.data?.detail) {

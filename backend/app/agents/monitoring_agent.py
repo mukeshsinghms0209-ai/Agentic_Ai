@@ -4,17 +4,24 @@ from sqlalchemy.orm import Session
 
 from app.models import AgentActivity, Goal, Task
 from app.services.gemini_client import GeminiClientService
-from app.tools.context import ToolContext
-from app.tools.registry import tool_registry
-from app.utils.serializers import safe_json_loads
 
 
 class MonitoringAgent:
-    """Monitoring Module: Computes real-time dashboard KPIs, weekly trends, deadlines, and AI recommendations."""
+    """Monitoring Module: Computes user-scoped dashboard KPIs, weekly trends, deadlines, and AI recommendations."""
 
     def get_dashboard_metrics(self, db: Session, gemini: GeminiClientService, user_id: str) -> Dict[str, Any]:
-        goals = db.query(Goal).order_by(Goal.created_at.desc()).all()
-        tasks = db.query(Task).all()
+        goals = (
+            db.query(Goal)
+            .filter(Goal.user_id == user_id)
+            .order_by(Goal.created_at.desc())
+            .all()
+        )
+        goal_ids = [g.id for g in goals]
+        tasks = (
+            db.query(Task).filter(Task.goal_id.in_(goal_ids)).all()
+            if goal_ids
+            else []
+        )
         today = date.today()
 
         active_goals = [g for g in goals if g.status in ("APPROVED", "IN_PROGRESS", "PENDING_APPROVAL", "PAUSED")]
@@ -28,7 +35,7 @@ class MonitoringAgent:
         ai_pct = round((len(completed_tasks) / total_tasks) * 100.0, 1) if total_tasks else 0.0
         student_pct = round((len(student_completed_tasks) / total_tasks) * 100.0, 1) if total_tasks else 0.0
 
-        # Weekly progress chart (next/recent 7 days from schedules & tasks)
+        # Weekly progress chart (7-day window centered around today)
         weekly_chart: List[Dict[str, Any]] = []
         for offset in range(-2, 5):
             day = today + timedelta(days=offset)
@@ -60,12 +67,15 @@ class MonitoringAgent:
 
         recent_activities = (
             db.query(AgentActivity)
+            .filter(AgentActivity.goal_id.in_(goal_ids))
             .order_by(AgentActivity.created_at.desc())
             .limit(8)
             .all()
+            if goal_ids
+            else []
         )
 
-        # Recommendations grounded in real DB state
+        # Recommendations grounded in real user DB state
         recommendations: List[str] = []
         if not goals:
             recommendations.append("Create your first academic goal in the AI Command Center to generate a structured study plan.")
@@ -81,8 +91,26 @@ class MonitoringAgent:
         if not recommendations:
             recommendations.append("All active tasks are on track. Keep following today's scheduled blocks.")
 
-        ctx = ToolContext(db=db, gemini=gemini, user_id=user_id)
-        report = tool_registry.execute_tool(ctx, "analyze_progress", {}, stage="OBSERVE")
+        status_breakdown: Dict[str, int] = {"PENDING": 0, "RUNNING": 0, "DONE": 0, "FAILED": 0, "BLOCKED": 0}
+        for t in tasks:
+            status_breakdown[t.status] = status_breakdown.get(t.status, 0) + 1
+        risk_level = "LOW"
+        if status_breakdown["FAILED"] > 0 or len(overdue_tasks) > 0:
+            risk_level = "HIGH"
+        elif status_breakdown["BLOCKED"] > 0:
+            risk_level = "MEDIUM"
+
+        progress_analysis = {
+            "goal_id": None,
+            "total_tasks": total_tasks,
+            "ai_completed_tasks": len(completed_tasks),
+            "student_completed_tasks": len(student_completed_tasks),
+            "ai_completion_percentage": ai_pct,
+            "student_completion_percentage": student_pct,
+            "status_breakdown": status_breakdown,
+            "overdue_tasks": len(overdue_tasks),
+            "risk_level": risk_level,
+        }
 
         return {
             "kpis": {
@@ -113,7 +141,7 @@ class MonitoringAgent:
                 for a in recent_activities
             ],
             "recommendations": recommendations,
-            "progress_analysis": report.get("output", {}),
+            "progress_analysis": progress_analysis,
             "gemini_configured": gemini.is_configured(),
             "gemini_model": gemini.model,
         }

@@ -407,3 +407,48 @@ def test_study_assistant_and_tool_registry(tmp_path):
         study_routes.GeminiClientService = orig_cls
         engine.dispose()
 
+
+def test_dashboard_metrics_scoped_per_user_and_read_only(tmp_path):
+    from app.models import ToolExecution, User
+
+    app, engine, SessionMaker, _ = _make_test_env(tmp_path, fail_mode=False)
+    try:
+        client = TestClient(app)
+        res_create = client.post(
+            "/api/goals",
+            json={
+                "title": "Owner Goal",
+                "raw_instruction": "Study biology",
+                "subject": "Biology",
+                "deadline": (date.today() + timedelta(days=4)).isoformat(),
+                "available_hours_per_day": 2.0,
+            },
+        )
+        assert res_create.status_code == 201
+
+        db = SessionMaker()
+        before_execs = db.query(ToolExecution).count()
+        other_user = User(id="usr_other", email="other@example.com", name="Other Student")
+        db.add(other_user)
+        db.commit()
+        db.close()
+
+        # Owner sees 1 goal without polluting tool_executions
+        owner_metrics = client.get("/api/dashboard/metrics")
+        assert owner_metrics.status_code == 200
+        assert owner_metrics.json()["kpis"]["total_goals"] == 1
+
+        db = SessionMaker()
+        after_execs = db.query(ToolExecution).count()
+        assert after_execs == before_execs
+        db.close()
+
+        # Second user sees 0 goals (isolated)
+        app.dependency_overrides[get_current_user] = lambda: User(id="usr_other", email="other@example.com", name="Other Student")
+        other_metrics = client.get("/api/dashboard/metrics")
+        assert other_metrics.status_code == 200
+        assert other_metrics.json()["kpis"]["total_goals"] == 0
+    finally:
+        engine.dispose()
+
+

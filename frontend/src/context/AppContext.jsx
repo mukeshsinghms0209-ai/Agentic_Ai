@@ -1,5 +1,5 @@
-import React, { createContext, useCallback, useContext, useEffect, useState } from "react";
-import { deadlinePilotApi } from "../services/api";
+import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from "react";
+import { deadlinePilotApi, extractErrorMessage } from "../services/api";
 import { useAuth } from "./AuthContext";
 
 const AppContext = createContext(null);
@@ -10,22 +10,38 @@ export function AppProvider({ children }) {
   const [goals, setGoals] = useState([]);
   const goalStorageKey = user ? `dp_active_goal_id:${user.id}` : "dp_active_goal_id";
   const [activeGoalId, setActiveGoalId] = useState(() => localStorage.getItem(goalStorageKey) || "");
+  const activeGoalIdRef = useRef(activeGoalId);
+  activeGoalIdRef.current = activeGoalId;
 
   const refreshHealth = useCallback(async () => {
     try {
       const data = await deadlinePilotApi.health();
-      setHealth(data);
-    } catch {
-      setHealth({ status: "offline", gemini_configured: false, gemini_model: "unknown" });
+      if (data && typeof data === "object" && "status" in data) {
+        setHealth(data);
+      } else {
+        setHealth({
+          status: "offline",
+          gemini_configured: false,
+          gemini_model: "unknown",
+          error: "Invalid health payload received from backend.",
+        });
+      }
+    } catch (err) {
+      setHealth({
+        status: "offline",
+        gemini_configured: false,
+        gemini_model: "unknown",
+        error: extractErrorMessage(err),
+      });
     }
   }, []);
 
   const refreshGoals = useCallback(async (preferredGoalId) => {
     try {
       const res = await deadlinePilotApi.getGoals();
-      const list = res.goals || [];
+      const list = Array.isArray(res?.goals) ? res.goals : [];
       setGoals(list);
-      const targetId = preferredGoalId || activeGoalId;
+      const targetId = preferredGoalId || activeGoalIdRef.current;
       if (targetId && list.some((g) => g.id === targetId)) {
         setActiveGoalId(targetId);
         localStorage.setItem(goalStorageKey, targetId);
@@ -40,7 +56,7 @@ export function AppProvider({ children }) {
     } catch {
       return [];
     }
-  }, [activeGoalId, goalStorageKey]);
+  }, [goalStorageKey]);
 
   const selectGoal = useCallback((goalId) => {
     setActiveGoalId(goalId);

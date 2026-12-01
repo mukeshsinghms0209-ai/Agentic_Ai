@@ -1,4 +1,4 @@
-import React, { useEffect, useState } from "react";
+import React, { useCallback, useEffect, useState } from "react";
 import { Link } from "react-router-dom";
 import {
   AlertCircle,
@@ -26,22 +26,25 @@ export default function DashboardPage() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
 
-  const loadMetrics = async () => {
+  const loadMetrics = useCallback(async () => {
     setLoading(true);
     setError("");
     try {
       const data = await deadlinePilotApi.getDashboardMetrics();
+      if (!data || typeof data !== "object" || !data.kpis) {
+        throw new Error("Unexpected response format from /api/dashboard/metrics.");
+      }
       setMetrics(data);
     } catch (err) {
       setError(extractErrorMessage(err));
     } finally {
       setLoading(false);
     }
-  };
+  }, []);
 
   useEffect(() => {
     loadMetrics();
-  }, []);
+  }, [loadMetrics]);
 
   if (loading) {
     return <div className="text-slate-400 text-sm p-8">Loading live database metrics...</div>;
@@ -49,13 +52,34 @@ export default function DashboardPage() {
 
   if (error) {
     return (
-      <div className="glass-card rounded-2xl p-6 border-rose-500/30 text-rose-300 text-sm">
-        Failed to load dashboard metrics: {error}
+      <div className="glass-card rounded-2xl p-6 border-rose-500/30 space-y-4 max-w-2xl">
+        <div className="flex items-start gap-3 text-rose-300 text-sm">
+          <AlertCircle className="w-5 h-5 text-rose-400 shrink-0 mt-0.5" />
+          <div className="space-y-1">
+            <div className="font-semibold text-white">Failed to load dashboard metrics</div>
+            <p className="text-rose-200/90">{error}</p>
+            <p className="text-xs text-slate-400 pt-1">
+              If your backend is hosted on Render Free tier, it may take 30–50 seconds to wake up on the first request.
+            </p>
+          </div>
+        </div>
+        <button
+          onClick={loadMetrics}
+          className="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/40 text-xs font-semibold text-rose-100"
+        >
+          <RefreshCw className="w-3.5 h-3.5" />
+          Retry Dashboard Load
+        </button>
       </div>
     );
   }
 
   const kpis = metrics?.kpis || {};
+  const weeklyChart = Array.isArray(metrics?.weekly_chart) ? metrics.weekly_chart : [];
+  const recommendations = Array.isArray(metrics?.recommendations) ? metrics.recommendations : [];
+  const upcomingDeadlines = Array.isArray(metrics?.upcoming_deadlines) ? metrics.upcoming_deadlines : [];
+  const recentActivity = Array.isArray(metrics?.recent_activity) ? metrics.recent_activity : [];
+
   const cards = [
     { label: "Total Goals", value: kpis.total_goals ?? 0, sub: `${kpis.active_goals ?? 0} active`, icon: Target, color: "text-sky-400" },
     { label: "Total Tasks", value: kpis.total_tasks ?? 0, sub: `${kpis.pending_tasks ?? 0} pending`, icon: Clock, color: "text-indigo-400" },
@@ -115,9 +139,9 @@ export default function DashboardPage() {
             </div>
             <span className="text-xs text-slate-400">Planned vs AI Completed</span>
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={metrics?.weekly_chart || []}>
+          <div className="h-64 w-full min-w-0">
+            <ResponsiveContainer width="100%" height={256} minWidth={0}>
+              <BarChart data={weeklyChart}>
                 <CartesianGrid strokeDasharray="3 3" stroke="#1e293b" />
                 <XAxis dataKey="label" stroke="#94a3b8" fontSize={12} />
                 <YAxis stroke="#94a3b8" fontSize={12} />
@@ -141,7 +165,7 @@ export default function DashboardPage() {
           <div className="glass-card rounded-2xl p-6 space-y-3">
             <h2 className="font-semibold text-white">AI Recommendations</h2>
             <ul className="space-y-2.5">
-              {(metrics?.recommendations || []).map((rec, i) => (
+              {recommendations.map((rec, i) => (
                 <li key={i} className="text-xs text-slate-300 bg-navy-800/70 border border-indigo-500/20 rounded-xl p-3">
                   {rec}
                 </li>
@@ -151,11 +175,11 @@ export default function DashboardPage() {
 
           <div className="glass-card rounded-2xl p-6 space-y-3">
             <h2 className="font-semibold text-white">Upcoming Deadlines</h2>
-            {(metrics?.upcoming_deadlines || []).length === 0 ? (
+            {upcomingDeadlines.length === 0 ? (
               <div className="text-xs text-slate-400">No goals created yet.</div>
             ) : (
               <div className="space-y-2.5">
-                {metrics.upcoming_deadlines.map((d) => (
+                {upcomingDeadlines.map((d) => (
                   <div
                     key={d.goal_id}
                     className="flex items-center justify-between gap-3 bg-navy-800/60 border border-slate-700/50 rounded-xl p-3"
@@ -183,11 +207,11 @@ export default function DashboardPage() {
             View Full Trace Center →
           </Link>
         </div>
-        {(metrics?.recent_activity || []).length === 0 ? (
+        {recentActivity.length === 0 ? (
           <div className="text-xs text-slate-400">No agent activity recorded yet.</div>
         ) : (
           <div className="grid md:grid-cols-2 gap-3">
-            {metrics.recent_activity.map((a) => (
+            {recentActivity.map((a) => (
               <div
                 key={a.id}
                 className="flex items-start justify-between gap-3 p-3.5 rounded-xl bg-navy-800/60 border border-slate-700/40"
