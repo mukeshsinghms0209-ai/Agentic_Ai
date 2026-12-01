@@ -36,9 +36,12 @@ def create_app() -> FastAPI:
         lifespan=lifespan,
     )
 
+    origins = settings.cors_origin_list
+    use_wildcard = "*" in origins
     app.add_middleware(
         CORSMiddleware,
-        allow_origins=settings.cors_origin_list,
+        allow_origins=[] if use_wildcard else origins,
+        allow_origin_regex="https?://.*" if use_wildcard else None,
         allow_credentials=True,
         allow_methods=["*"],
         allow_headers=["*"],
@@ -112,6 +115,15 @@ def create_app() -> FastAPI:
             if candidate.is_file() and frontend_dist in candidate.parents:
                 return FileResponse(str(candidate))
             return FileResponse(str(frontend_dist / "index.html"))
+    else:
+        @app.get("/", include_in_schema=False)
+        def api_root():
+            return {
+                "status": "ok",
+                "service": settings.app_name,
+                "health": "/health",
+                "docs": "/docs",
+            }
 
     return app
 

@@ -126,9 +126,11 @@ docker build -t deadlinepilot-ai .
 docker run -p 8000:8000 -e GEMINI_API_KEY=your_key -e GEMINI_MODEL=gemini-3.8-flash deadlinepilot-ai
 ```
 
-### Option C: 1-Click Render Blueprint
+### Option C: Split Cloud Deployment (Render Backend + Vercel Frontend)
 
-Push this repository to GitHub and connect it on Render using the included [render.yaml](render.yaml) (Docker runtime, `/health` health check, `GEMINI_API_KEY` env prompt).
+See the full step-by-step guide in [DEPLOYMENT.md](DEPLOYMENT.md):
+- **Render (Backend)**: Uses [render.yaml](render.yaml) (`rootDir: backend`, `/health` check, `uvicorn app.main:app --host 0.0.0.0 --port $PORT`).
+- **Vercel (Frontend)**: Uses [vercel.json](vercel.json) and [frontend/vercel.json](frontend/vercel.json) with SPA rewrites and `VITE_API_BASE_URL` pointing to your Render URL.
 
 ---
 

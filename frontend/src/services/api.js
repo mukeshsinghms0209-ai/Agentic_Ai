@@ -1,8 +1,10 @@
 import axios from "axios";
 import { supabase } from "./supabase";
 
+const rawBaseUrl = (import.meta.env.VITE_API_BASE_URL || "").trim().replace(/\/+$/, "");
+
 const api = axios.create({
-  baseURL: import.meta.env.VITE_API_BASE_URL || "",
+  baseURL: rawBaseUrl,
   timeout: 120000,
 });
 

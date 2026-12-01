@@ -183,6 +183,28 @@ def test_protected_api_rejects_missing_bearer_token(tmp_path):
         engine.dispose()
 
 
+def test_cors_wildcard_supports_vercel_origin(monkeypatch):
+    from app.config import get_settings
+
+    monkeypatch.setenv("CORS_ORIGINS", "*")
+    get_settings.cache_clear()
+    try:
+        app = create_app()
+        res = TestClient(app).options(
+            "/api/goals",
+            headers={
+                "Origin": "https://deadlinepilot-ai.vercel.app",
+                "Access-Control-Request-Method": "GET",
+                "Access-Control-Request-Headers": "Authorization",
+            },
+        )
+        assert res.status_code == 200
+        assert res.headers.get("access-control-allow-origin") == "https://deadlinepilot-ai.vercel.app"
+        assert res.headers.get("access-control-allow-credentials") == "true"
+    finally:
+        get_settings.cache_clear()
+
+
 def test_full_agentic_workflow_and_persistence(tmp_path):
     app, engine, SessionMaker, db_url = _make_test_env(tmp_path, fail_mode=False)
     client = TestClient(app)
